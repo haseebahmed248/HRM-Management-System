@@ -283,30 +283,26 @@ class EmployeeSalary extends BaseModel
         }
 
         $periodStart = Carbon::parse($context['period_start'])->startOfDay();
-        $periodEnd = Carbon::parse($context['period_end'])->endOfDay();
 
-        // Only an explicit effective_from may exclude a component from a period.
+        // The salary's start date never excludes a component from a period.
         //
-        // This used to fall back to created_at, which silently dropped every
-        // allowance whenever a salary was captured after the period being run:
-        // enter a salary on 1 Sep, run August payroll, and the components were
-        // excluded while the basic salary — which is added unconditionally in
-        // calculateAllComponents() — still went through. The employee was paid
-        // basic with no allowances and the gross looked plausible, so nothing
-        // flagged it. With effective_from null on almost every salary record,
-        // that fallback was a silent under-payment waiting to happen.
+        // Payroll always uses the employee's ACTIVE salary, whatever period is
+        // being run, and the basic is added unconditionally in
+        // calculateAllComponents(). Components must follow the same rule.
+        // Excluding them by date paid the basic with no allowances: the gross
+        // looked plausible, so nothing flagged it.
         //
-        // The date the row happened to be typed in says nothing about when the
-        // pay applies, so treat components exactly as the basic is treated and
-        // let them run unless the user has actually dated the salary.
-        $hasExplicitStart = ! empty($this->effective_from);
-        $effectiveFrom = $hasExplicitStart
+        // An earlier fix only stopped the created_at fallback, on the belief
+        // that effective_from was null on almost every salary. It is not:
+        // EmployeeSalaryController stamps effective_from with the save date on
+        // every create and every rate change. So any salary saved after the end
+        // of the period being run (new company set up on 1 Dec, November
+        // payroll run) still lost every allowance.
+        //
+        // The start date is kept only as the anchor for the delay rules below.
+        $effectiveFrom = ! empty($this->effective_from)
             ? Carbon::parse($this->effective_from)->startOfDay()
             : Carbon::parse($this->created_at ?? $periodStart)->startOfDay();
-
-        if ($hasExplicitStart && $periodEnd->lt($effectiveFrom)) {
-            return false;
-        }
 
         $monthIndex = (int) $effectiveFrom->copy()->startOfMonth()
             ->diffInMonths($periodStart->copy()->startOfMonth(), false);
