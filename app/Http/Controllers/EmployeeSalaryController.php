@@ -8,6 +8,7 @@ use App\Models\SalaryComponent;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class EmployeeSalaryController extends Controller
@@ -128,9 +129,12 @@ class EmployeeSalaryController extends Controller
 
 
 
-            // Handle active status filter
-            if ($request->has('is_active') && !empty($request->is_active) && $request->is_active !== 'all') {
-                $query->where('is_active', $request->is_active === 'active');
+            // Show current salaries by default. Rows retired by a rate change
+            // (item 7c history) appear only when asked for, so each employee is
+            // listed once instead of looking like a duplicate.
+            $status = $request->input('is_active') ?: 'active';
+            if ($status === 'active' || $status === 'inactive') {
+                $query->where('is_active', $status === 'active');
             }
 
             // Handle sorting
@@ -147,7 +151,7 @@ class EmployeeSalaryController extends Controller
                 $query->orderBy('id', 'desc');
             }
 
-            $employeeSalaries = $query->paginate($request->per_page ?? 10);
+            $employeeSalaries = $query->paginate($request->per_page ?? 10)->withQueryString();
 
             // Load component names and types for each salary record
             $employeeSalaries->getCollection()->transform(function ($salary) {
@@ -197,7 +201,10 @@ class EmployeeSalaryController extends Controller
                 'employeeSalaries' => $employeeSalaries,
                 'employees' => $this->getFilteredEmployees(),
                 'salaryComponents' => $salaryComponents,
-                'filters' => $request->all(['search', 'employee_id', 'is_active', 'sort_field', 'sort_direction', 'per_page']),
+                'filters' => array_merge(
+                    $request->all(['search', 'employee_id', 'is_active', 'sort_field', 'sort_direction', 'per_page']),
+                    ['is_active' => $status]
+                ),
             ]);
         } else {
             return redirect()->back()->with('error', __('Permission Denied.'));
@@ -282,6 +289,14 @@ class EmployeeSalaryController extends Controller
             ->first();
 
         if ($employeeSalary) {
+            // A retired row is history (item 7c). Editing it used to create
+            // another ACTIVE row next to the current one, and payroll then paid
+            // from whichever active row came first. Only the current salary is
+            // editable.
+            if (! $employeeSalary->is_active) {
+                return redirect()->back()->with('error', __('This is a past salary kept as history, so it cannot be edited. Edit the employee\'s current salary instead.'));
+            }
+
             try {
                 $validated = $request->validate([
                     'employee_id'  => 'required|exists:users,id',
@@ -308,18 +323,25 @@ class EmployeeSalaryController extends Controller
                     || ($employeeSalary->rate_type ?? 'monthly') !== $newRateType;
 
                 if ($rateChanged) {
-                    $employeeSalary->update(['is_active' => false]);
+                    // Retire every active row for the employee, not just this
+                    // one, so an employee is always left with exactly one
+                    // active salary (this also clears older duplicates).
+                    $employeeSalary = DB::transaction(function () use ($employeeSalary, $validated, $newRateType, $components) {
+                        EmployeeSalary::where('employee_id', $employeeSalary->employee_id)
+                            ->where('is_active', true)
+                            ->update(['is_active' => false]);
 
-                    $employeeSalary = EmployeeSalary::create([
-                        'employee_id'    => $employeeSalary->employee_id,
-                        'basic_salary'   => $validated['basic_salary'],
-                        'rate_type'      => $newRateType,
-                        'effective_from' => now()->toDateString(),
-                        'components'     => $components,
-                        'notes'          => $validated['notes'] ?? null,
-                        'is_active'      => true,
-                        'created_by'     => creatorId(),
-                    ]);
+                        return EmployeeSalary::create([
+                            'employee_id'    => $employeeSalary->employee_id,
+                            'basic_salary'   => $validated['basic_salary'],
+                            'rate_type'      => $newRateType,
+                            'effective_from' => now()->toDateString(),
+                            'components'     => $components,
+                            'notes'          => $validated['notes'] ?? null,
+                            'is_active'      => true,
+                            'created_by'     => creatorId(),
+                        ]);
+                    });
                 } else {
                     $validated['rate_type'] = $newRateType;
                     $employeeSalary->update($validated);
@@ -416,6 +438,17 @@ class EmployeeSalaryController extends Controller
             ->first();
 
         if ($employeeSalary) {
+            // Switching a history row back on while the employee has a current
+            // salary would leave two active rows for payroll to choose from.
+            if (! $employeeSalary->is_active) {
+                $hasCurrent = EmployeeSalary::where('employee_id', $employeeSalary->employee_id)
+                    ->where('is_active', true)
+                    ->exists();
+                if ($hasCurrent) {
+                    return redirect()->back()->with('error', __('This employee already has a current salary. Edit that one instead.'));
+                }
+            }
+
             try {
                 $employeeSalary->is_active = !$employeeSalary->is_active;
                 $employeeSalary->save();

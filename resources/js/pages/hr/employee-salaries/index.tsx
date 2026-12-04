@@ -63,7 +63,8 @@ export default function EmployeeSalaries() {
   // ── Filter state ─────────────────────────────────────────────────────────
   const [searchTerm, setSearchTerm] = useState(pageFilters.search || '');
   const [selectedEmployee, setSelectedEmployee] = useState(pageFilters.employee_id || 'all');
-  const [selectedIsActive, setSelectedIsActive] = useState(pageFilters.is_active || 'all');
+  // Current salaries by default; rate-change history rows only when asked for.
+  const [selectedIsActive, setSelectedIsActive] = useState(pageFilters.is_active || 'active');
   const [showFilters, setShowFilters] = useState(false);
 
   // ── Modal state ───────────────────────────────────────────────────────────
@@ -93,9 +94,9 @@ export default function EmployeeSalaries() {
 
   // ── Filter helpers ────────────────────────────────────────────────────────
   const hasActiveFilters = () =>
-    searchTerm !== '' || selectedEmployee !== 'all' || selectedIsActive !== 'all';
+    searchTerm !== '' || selectedEmployee !== 'all' || selectedIsActive !== 'active';
   const activeFilterCount = () =>
-    (searchTerm ? 1 : 0) + (selectedEmployee !== 'all' ? 1 : 0) + (selectedIsActive !== 'all' ? 1 : 0);
+    (searchTerm ? 1 : 0) + (selectedEmployee !== 'all' ? 1 : 0) + (selectedIsActive !== 'active' ? 1 : 0);
 
   const applyFilters = () => {
     router.get(
@@ -104,7 +105,7 @@ export default function EmployeeSalaries() {
         page: 1,
         search: searchTerm || undefined,
         employee_id: selectedEmployee !== 'all' ? selectedEmployee : undefined,
-        is_active: selectedIsActive !== 'all' ? selectedIsActive : undefined,
+        is_active: selectedIsActive,
         per_page: pageFilters.per_page,
       },
       { preserveState: true, preserveScroll: true }
@@ -122,7 +123,7 @@ export default function EmployeeSalaries() {
         sort_field: field, sort_direction: direction, page: 1,
         search: searchTerm || undefined,
         employee_id: selectedEmployee !== 'all' ? selectedEmployee : undefined,
-        is_active: selectedIsActive !== 'all' ? selectedIsActive : undefined,
+        is_active: selectedIsActive,
         per_page: pageFilters.per_page,
       },
       { preserveState: true, preserveScroll: true }
@@ -130,7 +131,7 @@ export default function EmployeeSalaries() {
   };
 
   const handleResetFilters = () => {
-    setSearchTerm(''); setSelectedEmployee('all'); setSelectedIsActive('all');
+    setSearchTerm(''); setSelectedEmployee('all'); setSelectedIsActive('active');
     setShowFilters(false);
     router.get(
       route('hr.employee-salaries.index'),
@@ -355,7 +356,7 @@ export default function EmployeeSalaries() {
 
   const actions = [
     { label: t('View'),          icon: 'Eye',       action: 'view',          className: 'text-blue-500',  requiredPermission: 'view-employee-salaries' },
-    { label: t('Edit'),          icon: 'Edit',      action: 'edit',          className: 'text-amber-500', requiredPermission: 'edit-employee-salaries' },
+    { label: t('Edit'),          icon: 'Edit',      action: 'edit',          className: 'text-amber-500', requiredPermission: 'edit-employee-salaries', condition: (row: any) => !!row.is_active },
     { label: t('Toggle Status'), icon: 'Lock',      action: 'toggle-status', className: 'text-amber-500', requiredPermission: 'edit-employee-salaries' },
     { label: t('Show Payroll'),  icon: 'BarChart3', action: 'show-payroll',  className: 'text-blue-500',  requiredPermission: 'view-employee-salaries' },
     { label: t('Delete'),        icon: 'Trash2',    action: 'delete',        className: 'text-red-500',   requiredPermission: 'delete-employee-salaries' },
@@ -395,9 +396,9 @@ export default function EmployeeSalaries() {
               name: 'is_active', label: t('Status'), type: 'select',
               value: selectedIsActive, onChange: setSelectedIsActive,
               options: [
-                { value: 'all', label: t('All Status'), disabled: true },
                 { value: 'active', label: t('Active') },
-                { value: 'inactive', label: t('Inactive') },
+                { value: 'inactive', label: t('Inactive (history)') },
+                { value: 'all', label: t('All') },
               ],
             },
           ]}
@@ -413,7 +414,7 @@ export default function EmployeeSalaries() {
               page: 1, per_page: parseInt(value),
               search: searchTerm || undefined,
               employee_id: selectedEmployee !== 'all' ? selectedEmployee : undefined,
-              is_active: selectedIsActive !== 'all' ? selectedIsActive : undefined,
+              is_active: selectedIsActive,
             }, { preserveState: true, preserveScroll: true });
           }}
         />
