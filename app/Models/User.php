@@ -1396,6 +1396,12 @@ class User extends BaseAuthenticatable implements MustVerifyEmail
             'edit-employee-loans',
             'delete-employee-loans',
 
+            // Gratuity (built up through payroll, paid out with Pay Now)
+            'manage-gratuity',
+            'manage-any-gratuity',
+            'edit-gratuity',
+            'pay-gratuity',
+
             // Payslips management
             'manage-payslips',
             'manage-any-payslips',

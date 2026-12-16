@@ -106,6 +106,7 @@ return [
         'attendance_regularizations',
         'payroll_runs',
         'employee_loans',
+        'employee_gratuity',
         'leave_balances',
         'payslips',
         'payroll_adjustments',

@@ -904,6 +904,11 @@ class PermissionSeeder extends Seeder
             ['name' => 'create-employee-loans', 'module' => 'employee_loans', 'label' => 'Create Loans & Advances', 'description' => 'Can create loans and advances'],
             ['name' => 'edit-employee-loans', 'module' => 'employee_loans', 'label' => 'Edit Loans & Advances', 'description' => 'Can edit, pause and settle loans and advances'],
             ['name' => 'delete-employee-loans', 'module' => 'employee_loans', 'label' => 'Delete Loans & Advances', 'description' => 'Can delete loans and advances'],
+            ['name' => 'manage-gratuity', 'module' => 'employee_gratuity', 'label' => 'Manage Gratuity', 'description' => 'Can see gratuity balances and history'],
+            ['name' => 'manage-any-gratuity', 'module' => 'employee_gratuity', 'label' => 'Manage All Gratuity', 'description' => 'Manage gratuity of all employees'],
+            ['name' => 'manage-own-gratuity', 'module' => 'employee_gratuity', 'label' => 'Manage Own Gratuity', 'description' => 'Manage gratuity created by own'],
+            ['name' => 'edit-gratuity', 'module' => 'employee_gratuity', 'label' => 'Edit Gratuity', 'description' => 'Can switch gratuity on or off, change percentages and add opening balances'],
+            ['name' => 'pay-gratuity', 'module' => 'employee_gratuity', 'label' => 'Pay Gratuity', 'description' => 'Can pay gratuity out and reverse payments'],
             // track-a/11: senior / junior staff payroll separation. A user
             // needs at least one of these to see any employees / payroll
             // rows / report rows. Having both is functionally equivalent

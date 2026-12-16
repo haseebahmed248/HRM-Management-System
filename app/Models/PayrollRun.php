@@ -489,6 +489,7 @@ class PayrollRun extends BaseModel
         ]);
 
         $this->recordLoanRepayments($entry, $loanRepayments);
+        $this->recordGratuityAccrual($entry, (float) $employeeSalary->basic_salary - (float) $unpaidLeaveDeduction);
     }
 
     // ─── Process Single Employee (Tanzania) ──────────────────────────────────
@@ -760,6 +761,7 @@ class PayrollRun extends BaseModel
         ]);
 
         $this->recordLoanRepayments($entry, $loanRepayments);
+        $this->recordGratuityAccrual($entry, (float) $employeeSalary->basic_salary - (float) $unpaidLeaveDeduction);
     }
 
     /**
@@ -800,6 +802,45 @@ class PayrollRun extends BaseModel
         }
 
         return [$lines, round(array_sum(array_column($lines, 'amount')), 2), $repayments];
+    }
+
+    /**
+     * Build up gratuity for this entry: the agreed percentage (in force at the
+     * end of the pay period) of the basic pay earned in the period, which is
+     * the period's basic less any unpaid-leave deduction. Tied to the entry,
+     * so unlocking and reprocessing the run replaces it instead of adding a
+     * second one.
+     */
+    private function recordGratuityAccrual(PayrollEntry $entry, float $earnedBasic): void
+    {
+        $account = EmployeeGratuity::where('employee_id', $entry->employee_id)->with('rates')->first();
+        if (! $account) {
+            return;
+        }
+
+        $periodEnd = \Carbon\Carbon::parse($this->pay_period_end)->toDateString();
+        $setting = $account->rateOn($periodEnd);
+        if (! $setting || ! $setting['is_enabled']) {
+            return;
+        }
+
+        $amount = \App\Support\GratuityLedger::accrualAmount($earnedBasic, (float) $setting['rate']);
+        if ($amount <= 0) {
+            return;
+        }
+
+        GratuityTransaction::create([
+            'employee_gratuity_id' => $account->id,
+            'employee_id'          => $entry->employee_id,
+            'type'                 => 'accrual',
+            'amount'               => $amount,
+            'rate'                 => $setting['rate'],
+            'base_amount'          => round(max(0, $earnedBasic), 2),
+            'transaction_date'     => $periodEnd,
+            'payroll_run_id'       => $this->id,
+            'payroll_entry_id'     => $entry->id,
+            'created_by'           => $this->created_by,
+        ]);
     }
 
     private function recordLoanRepayments(PayrollEntry $entry, array $repayments): void

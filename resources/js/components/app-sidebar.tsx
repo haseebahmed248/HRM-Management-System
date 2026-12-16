@@ -876,6 +876,13 @@ export function AppSidebar() {
             });
         }
 
+        if (hasPermission(permissions, 'manage-gratuity')) {
+            payrollChildren.push({
+                title: t('Gratuity'),
+                href: route('hr.gratuity.index')
+            });
+        }
+
          if (hasPermission(permissions, 'manage-payslips')) {
             payrollChildren.push({
                 title: t('Payslips'),

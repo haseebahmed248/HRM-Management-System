@@ -129,6 +129,7 @@ use App\Http\Controllers\OfferController;
 use App\Http\Controllers\OfferTemplateController;
 use App\Http\Controllers\OnboardingChecklistController;
 use App\Http\Controllers\PayrollRunController;
+use App\Http\Controllers\GratuityController;
 use App\Http\Controllers\PayslipController;
 use App\Http\Controllers\SalaryComponentController;
 use App\Http\Controllers\ShiftController;
@@ -1199,6 +1200,17 @@ Route::put('payroll-runs/{id}/approve-final',[PayrollRunController::class, 'appr
             Route::put('hr/employee-loans/{loan}/cancel', [EmployeeLoanController::class, 'cancel'])->middleware('permission:edit-employee-loans')->name('hr.employee-loans.cancel');
             Route::post('hr/employee-loans/{loan}/repayments', [EmployeeLoanController::class, 'storeRepayment'])->middleware('permission:edit-employee-loans')->name('hr.employee-loans.repayments.store');
             Route::delete('hr/employee-loans/{loan}/repayments/{repayment}', [EmployeeLoanController::class, 'destroyRepayment'])->middleware('permission:edit-employee-loans')->name('hr.employee-loans.repayments.destroy');
+        });
+
+        // Gratuity: built up through payroll, paid out with Pay Now.
+        Route::middleware('permission:manage-gratuity')->group(function () {
+            Route::get('hr/gratuity', [GratuityController::class, 'index'])->name('hr.gratuity.index');
+            Route::get('hr/gratuity/export', [GratuityController::class, 'export'])->name('hr.gratuity.export');
+            Route::get('hr/gratuity/{employee}/history', [GratuityController::class, 'history'])->name('hr.gratuity.history');
+            Route::put('hr/gratuity/{employee}/settings', [GratuityController::class, 'saveSettings'])->middleware('permission:edit-gratuity')->name('hr.gratuity.settings');
+            Route::post('hr/gratuity/{employee}/opening', [GratuityController::class, 'storeOpening'])->middleware('permission:edit-gratuity')->name('hr.gratuity.opening');
+            Route::post('hr/gratuity/{employee}/pay', [GratuityController::class, 'pay'])->middleware('permission:pay-gratuity')->name('hr.gratuity.pay');
+            Route::post('hr/gratuity/{employee}/payments/{transaction}/reverse', [GratuityController::class, 'reversePayment'])->middleware('permission:pay-gratuity')->name('hr.gratuity.reverse');
         });
 
         // Payslips routes
