@@ -14,6 +14,7 @@ class EmployeeSalary extends BaseModel
         'employee_id',
         'basic_salary',
         'rate_type',
+        'expected_units',
         'effective_from',
         'components',
         'is_active',
@@ -24,6 +25,7 @@ class EmployeeSalary extends BaseModel
 
     protected $casts = [
         'basic_salary' => 'decimal:2',
+        'expected_units' => 'decimal:2',
         'components' => 'array',
         'is_active' => 'boolean',
         'effective_from' => 'date',
@@ -189,6 +191,20 @@ class EmployeeSalary extends BaseModel
         $hourlyRate   = (float) ($rateInfo['hourly_rate'] ?? 0);
         $dailyRate    = (float) ($rateInfo['daily_rate'] ?? 0);
 
+        // Payroll processing replaces basic_salary in memory with the period's
+        // pay before calling this, so for an hourly or daily salary the rates
+        // above would be worked out from that period figure instead of the
+        // stored rate. Processing therefore passes the real rates in.
+        if (isset($processingContext['hourly_rate'])) {
+            $hourlyRate = (float) $processingContext['hourly_rate'];
+        }
+        if (isset($processingContext['daily_rate'])) {
+            $dailyRate = (float) $processingContext['daily_rate'];
+        }
+
+        // Hours or days entered on the run's hours sheet, by component id.
+        $componentQuantities = $processingContext['component_quantities'] ?? [];
+
         $earnings        = ['Basic Salary' => $this->basic_salary];
         $deductions      = [];
         $employerContributions = [];
@@ -212,9 +228,17 @@ class EmployeeSalary extends BaseModel
 
             // Use the custom per-employee amount when provided, otherwise fall
             // back to the component's own calculation (percentage or fixed).
+            $isTimeBased = in_array($component->calculation_type, ['hourly', 'daily'], true)
+                && ! array_key_exists($id, $customAmounts);
+            $quantity = $isTimeBased
+                ? (array_key_exists($id, $componentQuantities)
+                    ? (float) $componentQuantities[$id]
+                    : (float) ($component->default_amount ?? 0))
+                : null;
+
             $amount = array_key_exists($id, $customAmounts)
                 ? $customAmounts[$id]
-                : $component->calculateAmount($this->basic_salary, $hourlyRate, $dailyRate);
+                : $component->calculateAmount($this->basic_salary, $hourlyRate, $dailyRate, $quantity);
 
             $prorationFactor = $component->pro_rata_start_end
                 ? max(0.0, min(1.0, (float) ($processingContext['proration_factor'] ?? 1.0)))
@@ -243,6 +267,11 @@ class EmployeeSalary extends BaseModel
                 'compulsory_deduction' => (bool) $component->compulsory_deduction,
                 'clear_totals' => $component->clear_totals,
             ];
+            if ($isTimeBased) {
+                $line['quantity'] = $quantity;
+                $line['unit'] = $component->calculation_type === 'hourly' ? 'hours' : 'days';
+                $line['unit_rate'] = $component->calculation_type === 'hourly' ? $hourlyRate : $dailyRate;
+            }
             $componentLines[] = $line;
 
             if ($component->isEarning()) {

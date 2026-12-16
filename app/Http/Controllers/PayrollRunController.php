@@ -9,6 +9,9 @@ use App\Models\FinancialYear;
 use App\Models\PayrollEntry;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
+use App\Models\PayrollRunTimeEntry;
+use App\Models\AuditLog;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
@@ -105,6 +108,13 @@ class PayrollRunController extends Controller
             return Inertia::render('hr/payroll-runs/show', [
                 'payrollRun'   => $payrollRun,
                 'countryCode'  => $ownerCountry,
+                // Hours and days worked by hourly and daily employees. Editable
+                // only while the run is a draft (unlock a finished run first).
+                'timeSheet'    => [
+                    'rows'     => $payrollRun->timeSheetRows(),
+                    'editable' => in_array($payrollRun->status, ['draft', 'processing'], true)
+                        && Auth::user()->can('process-payroll-runs'),
+                ],
             ]);
         } else {
             return redirect()->back()->with('error', __('Permission Denied.'));
@@ -266,6 +276,139 @@ class PayrollRunController extends Controller
         } else {
             return redirect()->back()->with('error', __('Permission Denied.'));
         }
+    }
+
+    // ─── Hours sheet: actual hours or days of hourly and daily employees ──────
+    public function saveTimeSheet(Request $request, $payrollRunId)
+    {
+        if (! Auth::user()->can('process-payroll-runs')) {
+            return redirect()->back()->with('error', __('Permission Denied.'));
+        }
+
+        $payrollRun = PayrollRun::where('id', $payrollRunId)
+            ->whereIn('created_by', getCompanyAndUsersId())
+            ->first();
+
+        if (! $payrollRun) {
+            return redirect()->back()->with('error', __('Payroll run not found.'));
+        }
+
+        if (! in_array($payrollRun->status, ['draft', 'processing'], true)) {
+            return redirect()->back()->with('error', __('Unlock the payroll run before changing hours or days worked.'));
+        }
+
+        $request->validate([
+            'entries'               => 'required|array|max:5000',
+            'entries.*.employee_id' => 'required|integer',
+            'entries.*.line_key'    => 'required|string|max:40',
+            'entries.*.units'       => 'required|numeric|min:0',
+        ]);
+
+        // Only lines the sheet itself offers can be saved: the employee must be
+        // in this company and in the user's payroll tiers, and the line must be
+        // their hourly or daily base pay or one of their hourly or daily components.
+        $allowed = [];
+        foreach ($payrollRun->timeSheetRows() as $row) {
+            $allowed[$row['employee_id'] . '|' . $row['line_key']] = $row;
+        }
+
+        $lines = [];
+        foreach ($request->input('entries') as $entry) {
+            $row = $allowed[(int) $entry['employee_id'] . '|' . $entry['line_key']] ?? null;
+            if (! $row) {
+                return redirect()->back()->with('error', __('One or more lines do not belong to this payroll run. Reload the page and try again.'));
+            }
+
+            $units = round((float) $entry['units'], 2);
+            $max   = $row['unit'] === 'hours' ? 744 : 31;
+            if ($units > $max) {
+                return redirect()->back()->with('error', __(':name: :units :unit is more than one month allows (:max at most).', [
+                    'name'  => $row['employee_name'],
+                    'units' => $units,
+                    'unit'  => __($row['unit']),
+                    'max'   => $max,
+                ]));
+            }
+
+            $lines[] = [$row, $units];
+        }
+
+        $userId             = Auth::id();
+        $changed            = [];
+        $changedEmployeeIds = [];
+
+        $staleCount = DB::transaction(function () use ($payrollRun, $lines, $userId, &$changed, &$changedEmployeeIds) {
+            foreach ($lines as [$row, $units]) {
+                $timeEntry = PayrollRunTimeEntry::firstOrNew([
+                    'payroll_run_id' => $payrollRun->id,
+                    'employee_id'    => $row['employee_id'],
+                    'line_key'       => $row['line_key'],
+                ]);
+
+                $isNew = ! $timeEntry->exists;
+                if (! $isNew && abs((float) $timeEntry->units - $units) < 0.005) {
+                    continue;
+                }
+
+                $changedEmployeeIds[(int) $row['employee_id']] = true;
+                $changed[] = [
+                    'employee' => $row['employee_name'],
+                    'line'     => $row['label'],
+                    'old'      => $isNew ? null : (float) $timeEntry->units,
+                    'new'      => $units,
+                    'unit'     => $row['unit'],
+                ];
+
+                $timeEntry->units      = $units;
+                $timeEntry->unit       = $row['unit'];
+                $timeEntry->updated_by = $userId;
+                if ($isNew) {
+                    $timeEntry->created_by = $userId;
+                }
+                $timeEntry->save();
+            }
+
+            // Employees already calculated in this run are taken out, so
+            // pressing Process again works them out from the new units. Their
+            // payslips and payroll loan repayments go with them (cascade), as
+            // when an entry is deleted by hand.
+            $staleEntries = PayrollEntry::where('payroll_run_id', $payrollRun->id)
+                ->whereIn('employee_id', array_keys($changedEmployeeIds))
+                ->get();
+
+            foreach ($staleEntries as $staleEntry) {
+                Payslip::where('payroll_entry_id', $staleEntry->id)->delete();
+                $staleEntry->delete();
+            }
+
+            if ($staleEntries->isNotEmpty()) {
+                $payrollRun->unsetRelation('payrollEntries');
+                $payrollRun->calculateTotals();
+                $payrollRun->update(['status' => 'draft']);
+            }
+
+            return $staleEntries->count();
+        });
+
+        if (! empty($changed)) {
+            AuditLog::record(
+                'system',
+                'updated',
+                $payrollRun->title,
+                __('Hours and days worked changed on payroll run ":title" (:count lines).', [
+                    'title' => $payrollRun->title,
+                    'count' => count($changed),
+                ]),
+                ['lines' => $changed],
+                $payrollRun
+            );
+        }
+
+        $message = $staleCount > 0
+            ? __('Hours and days saved. :count employee(s) were taken out of the run so their pay can be worked out again: press Process.', ['count' => $staleCount])
+            : __('Hours and days saved.');
+
+        return redirect()->back()->with('success', $message);
     }
 
     // ─── Unlock completed/final run back to draft ─────────────────────────────

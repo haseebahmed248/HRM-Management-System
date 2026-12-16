@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ActualTimePay;
 use App\Services\TanzaniaPayrollService;
 use App\Services\ZambiaPayrollService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -9,6 +10,9 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 class PayrollRun extends BaseModel
 {
     use HasFactory;
+
+    /** Hours sheet of this run, loaded once per processing pass. */
+    private ?array $timeSheetCache = null;
 
     protected $fillable = [
         'title',
@@ -98,6 +102,9 @@ class PayrollRun extends BaseModel
 
         $this->status = 'processing';
         $this->save();
+
+        // Always read the hours sheet as it is now.
+        $this->timeSheetCache = null;
 
         try {
             // Country routing: pick the payroll calculator for this company's
@@ -223,15 +230,9 @@ class PayrollRun extends BaseModel
         // the in-memory salary object (never saved) so that components (% of
         // basic), the basic line, the NHIMA base and unpaid-leave pro-rating all
         // use the correct period figure.
-        $workingDaysPerWeek = $workSchedule['days_per_week'];
-        $hoursPerDay        = $workSchedule['hours_per_day'];
-        if (($employeeSalary->rate_type ?? 'monthly') !== 'monthly') {
-            $employeeSalary->basic_salary = $employeeSalary->basePayForPeriod(
-                $totalWorkingDays,
-                $workingDaysPerWeek,
-                $hoursPerDay
-            );
-        }
+        // Hourly and daily salaries are paid on the hours or days on the run's
+        // hours sheet (else the expected units); weekly and fortnightly as before.
+        [$timeBase, $rateContext] = $this->applyRateType($employeeSalary, $employee->id, $workSchedule);
 
         $salaryBreakdown = $employeeSalary->calculateAllComponents([
             'period_start' => $this->pay_period_start,
@@ -241,7 +242,7 @@ class PayrollRun extends BaseModel
                 $employeeRecord?->date_of_joining,
                 $workingDaysIndices
             ),
-        ]);
+        ] + $rateContext);
 
         $attendanceRecords = AttendanceRecord::where('employee_id', $employee->id)
             ->whereBetween('date', [$this->pay_period_start, $this->pay_period_end])
@@ -259,6 +260,11 @@ class PayrollRun extends BaseModel
         $unpaidLeaveDays      = $leaveData['unpaid_leave_days'] + $absentDays + ($halfDays * 0.5);
         $perDaySalary         = $totalWorkingDays > 0 ? $employeeSalary->basic_salary / $totalWorkingDays : 0;
         $unpaidLeaveDeduction = $perDaySalary * $unpaidLeaveDays;
+        // Units entered on the hours sheet are the paid units, so absences
+        // must not be deducted from them a second time.
+        if ($timeBase['from_sheet'] ?? false) {
+            $unpaidLeaveDeduction = 0.0;
+        }
 
         $totalEarnings     = $salaryBreakdown['total_earnings'];
         $grossPay          = $totalEarnings - $unpaidLeaveDeduction + $overtimeAmount;
@@ -421,7 +427,7 @@ class PayrollRun extends BaseModel
         }
 
         $earningsBreakdown = array_merge(
-            [['name' => 'Basic Salary', 'amount' => $employeeSalary->basic_salary, 'type' => 'basic_salary', 'print' => true]],
+            [$this->basicSalaryLine($employeeSalary, $timeBase)],
             $earningsFromComponents,
             $employerContributions
         );
@@ -474,6 +480,9 @@ class PayrollRun extends BaseModel
             'overtime_amount'        => $overtimeAmount,
             'per_day_salary'         => $perDaySalary,
             'unpaid_leave_deduction' => $unpaidLeaveDeduction,
+            'paid_units'             => $timeBase['units'] ?? null,
+            'paid_unit'              => $timeBase['unit'] ?? null,
+            'unit_rate'              => $timeBase['rate'] ?? null,
             'earnings_breakdown'     => $earningsBreakdown,
             'deductions_breakdown'   => $deductionsBreakdown,
             'created_by'             => $this->created_by,
@@ -519,15 +528,9 @@ class PayrollRun extends BaseModel
         }
 
         $totalWorkingDays = $workSchedule['days_per_month'];
-        $workingDaysPerWeek = $workSchedule['days_per_week'];
-        $hoursPerDay        = $workSchedule['hours_per_day'];
-        if (($employeeSalary->rate_type ?? 'monthly') !== 'monthly') {
-            $employeeSalary->basic_salary = $employeeSalary->basePayForPeriod(
-                $totalWorkingDays,
-                $workingDaysPerWeek,
-                $hoursPerDay
-            );
-        }
+        // Hourly and daily salaries are paid on the hours or days on the run's
+        // hours sheet (else the expected units); weekly and fortnightly as before.
+        [$timeBase, $rateContext] = $this->applyRateType($employeeSalary, $employee->id, $workSchedule);
 
         $salaryBreakdown = $employeeSalary->calculateAllComponents([
             'period_start'     => $this->pay_period_start,
@@ -537,7 +540,7 @@ class PayrollRun extends BaseModel
                 $employeeRecord?->date_of_joining,
                 $workingDaysIndices
             ),
-        ]);
+        ] + $rateContext);
 
         $attendanceRecords = AttendanceRecord::where('employee_id', $employee->id)
             ->whereBetween('date', [$this->pay_period_start, $this->pay_period_end])
@@ -555,6 +558,11 @@ class PayrollRun extends BaseModel
         $unpaidLeaveDays      = $leaveData['unpaid_leave_days'] + $absentDays + ($halfDays * 0.5);
         $perDaySalary         = $totalWorkingDays > 0 ? $employeeSalary->basic_salary / $totalWorkingDays : 0;
         $unpaidLeaveDeduction = $perDaySalary * $unpaidLeaveDays;
+        // Units entered on the hours sheet are the paid units, so absences
+        // must not be deducted from them a second time.
+        if ($timeBase['from_sheet'] ?? false) {
+            $unpaidLeaveDeduction = 0.0;
+        }
 
         $totalEarnings     = $salaryBreakdown['total_earnings'];
         $grossPay          = $totalEarnings - $unpaidLeaveDeduction + $overtimeAmount;
@@ -702,7 +710,7 @@ class PayrollRun extends BaseModel
         }
 
         $earningsBreakdown = array_merge(
-            [['name' => 'Basic Salary', 'amount' => $employeeSalary->basic_salary, 'type' => 'basic_salary', 'print' => true]],
+            [$this->basicSalaryLine($employeeSalary, $timeBase)],
             $earningsFromComponents,
             $employerContributions
         );
@@ -743,6 +751,9 @@ class PayrollRun extends BaseModel
             'overtime_amount'        => $overtimeAmount,
             'per_day_salary'         => $perDaySalary,
             'unpaid_leave_deduction' => $unpaidLeaveDeduction,
+            'paid_units'             => $timeBase['units'] ?? null,
+            'paid_unit'              => $timeBase['unit'] ?? null,
+            'unit_rate'              => $timeBase['rate'] ?? null,
             'earnings_breakdown'     => $earningsBreakdown,
             'deductions_breakdown'   => $deductionsBreakdown,
             'created_by'             => $this->created_by,
@@ -806,6 +817,210 @@ class PayrollRun extends BaseModel
         }
     }
 
+    /**
+     * The run's hours sheet: one row for each hourly or daily line of each
+     * employee in scope (base pay of an hourly or daily salary, and each
+     * hourly or daily salary component without a fixed per-employee amount),
+     * with the units saved on the run or else the expected units.
+     *
+     * The scope is processPayroll()'s, without its optional filters: the
+     * company's active and probation employees in the user's payroll tiers.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function timeSheetRows(): array
+    {
+        $this->timeSheetCache = null;
+        $companyId    = getCompanyId($this->created_by) ?? $this->created_by;
+        $workSchedule = static::resolveWorkSchedule(settings($companyId));
+        $daysPerMonth = $workSchedule['days_per_month'];
+        $daysPerWeek  = $workSchedule['days_per_week'];
+        $hoursPerDay  = $workSchedule['hours_per_day'];
+
+        $employees = Employee::with('user')
+            ->whereIn('created_by', getCompanyAndUsersId())
+            ->whereIn('employee_status', ['active', 'probation'])
+            ->forCurrentPayrollTiers()
+            ->get()
+            ->filter(fn ($employee) => $employee->user !== null)
+            ->sortBy(fn ($employee) => mb_strtolower((string) $employee->user->name));
+
+        $salaries = EmployeeSalary::whereIn('employee_id', $employees->map(fn ($e) => $e->user->id)->all())
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get()
+            ->unique('employee_id')
+            ->keyBy('employee_id');
+
+        $componentIds = $salaries
+            ->flatMap(fn ($salary) => array_column($salary->getNormalisedComponents(), 'id'))
+            ->unique()
+            ->all();
+
+        $timeComponents = SalaryComponent::whereIn('id', $componentIds)
+            ->whereIn('calculation_type', ['hourly', 'daily'])
+            ->where('status', 'active')
+            ->whereIn('created_by', getCompanyAndUsersId())
+            ->get()
+            ->keyBy('id');
+
+        $saved = $this->savedTimeSheet();
+        $rows  = [];
+
+        foreach ($employees as $employee) {
+            $userId = (int) $employee->user->id;
+            $salary = $salaries->get($userId);
+            if (! $salary) {
+                continue;
+            }
+
+            $name     = $employee->user->name;
+            $sheet    = $saved[$userId] ?? [];
+            $rateType = $salary->rate_type ?? 'monthly';
+            $unit     = ActualTimePay::unitFor($rateType);
+
+            if ($unit !== null) {
+                $rows[] = $this->timeSheetRow(
+                    $userId,
+                    $name,
+                    ActualTimePay::BASE,
+                    'Basic pay',
+                    $unit,
+                    (float) $salary->basic_salary,
+                    ActualTimePay::expectedUnits($rateType, $salary->expected_units, $daysPerMonth, $hoursPerDay),
+                    $sheet
+                );
+            }
+
+            $rates = null;
+            foreach ($salary->getNormalisedComponents() as $entry) {
+                $component = $timeComponents->get((int) $entry['id']);
+                $hasFixedAmount = isset($entry['amount']) && $entry['amount'] !== null && $entry['amount'] !== '';
+                if (! $component || $hasFixedAmount) {
+                    continue;
+                }
+
+                $rates ??= $salary->rateBreakdown($hoursPerDay, $daysPerWeek, $daysPerMonth);
+                $isHourly = $component->calculation_type === 'hourly';
+
+                $rows[] = $this->timeSheetRow(
+                    $userId,
+                    $name,
+                    ActualTimePay::componentKey((int) $component->id),
+                    $component->name,
+                    $isHourly ? 'hours' : 'days',
+                    (float) ($isHourly ? $rates['hourly_rate'] : $rates['daily_rate']),
+                    (float) ($component->default_amount ?? 0),
+                    $sheet
+                );
+            }
+        }
+
+        return $rows;
+    }
+
+    private function timeSheetRow(
+        int $employeeId,
+        string $employeeName,
+        string $lineKey,
+        string $label,
+        string $unit,
+        float $rate,
+        float $expectedUnits,
+        array $sheet
+    ): array {
+        $saved = array_key_exists($lineKey, $sheet);
+        $units = $saved ? (float) $sheet[$lineKey] : $expectedUnits;
+
+        return [
+            'employee_id'    => $employeeId,
+            'employee_name'  => $employeeName,
+            'line_key'       => $lineKey,
+            'label'          => $label,
+            'unit'           => $unit,
+            'rate'           => round($rate, 4),
+            'expected_units' => round($expectedUnits, 2),
+            'units'          => round($units, 2),
+            'saved'          => $saved,
+        ];
+    }
+
+    /**
+     * Hours sheet lines saved on this run: [employee_id => [line_key => units]].
+     */
+    private function savedTimeSheet(): array
+    {
+        if ($this->timeSheetCache === null) {
+            $this->timeSheetCache = [];
+            foreach (PayrollRunTimeEntry::where('payroll_run_id', $this->id)->get() as $row) {
+                $this->timeSheetCache[(int) $row->employee_id][$row->line_key] = (float) $row->units;
+            }
+        }
+
+        return $this->timeSheetCache;
+    }
+
+    /**
+     * Turn the salary's rate into this period's base pay (in memory only).
+     *
+     * Monthly: unchanged. Hourly and daily: units x rate, the units coming from
+     * the run's hours sheet, else the salary's expected units, else the
+     * company's working days and hours. Weekly and fortnightly: as before.
+     *
+     * Returns the hourly or daily base details (null for other rate types) and
+     * the context calculateAllComponents needs: the real hourly and daily
+     * rates, worked out BEFORE basic_salary is replaced, and the component
+     * quantities entered on the sheet.
+     *
+     * @return array{0: array|null, 1: array}
+     */
+    private function applyRateType(EmployeeSalary $employeeSalary, int $employeeId, array $workSchedule): array
+    {
+        $rateType     = $employeeSalary->rate_type ?? 'monthly';
+        $daysPerMonth = $workSchedule['days_per_month'];
+        $daysPerWeek  = $workSchedule['days_per_week'];
+        $hoursPerDay  = $workSchedule['hours_per_day'];
+        $sheet        = $this->savedTimeSheet()[$employeeId] ?? [];
+
+        $context = ['component_quantities' => ActualTimePay::componentQuantities($sheet)];
+        if ($rateType === 'monthly') {
+            return [null, $context];
+        }
+
+        $rates = $employeeSalary->rateBreakdown($hoursPerDay, $daysPerWeek, $daysPerMonth);
+        $context['hourly_rate'] = (float) $rates['hourly_rate'];
+        $context['daily_rate']  = (float) $rates['daily_rate'];
+
+        $timeBase = ActualTimePay::resolveBase(
+            $rateType,
+            (float) $employeeSalary->basic_salary,
+            $employeeSalary->expected_units,
+            $sheet,
+            $daysPerMonth,
+            $hoursPerDay
+        );
+
+        $employeeSalary->basic_salary = $timeBase !== null
+            ? $timeBase['amount']
+            : $employeeSalary->basePayForPeriod($daysPerMonth, $daysPerWeek, $hoursPerDay);
+
+        return [$timeBase, $context];
+    }
+
+    /** The Basic Salary earnings line, with "160 hours x K50.00" details for hourly and daily pay. */
+    private function basicSalaryLine(EmployeeSalary $employeeSalary, ?array $timeBase): array
+    {
+        $line = ['name' => 'Basic Salary', 'amount' => $employeeSalary->basic_salary, 'type' => 'basic_salary', 'print' => true];
+
+        if ($timeBase !== null) {
+            $line['quantity']  = round((float) $timeBase['units'], 2);
+            $line['unit']      = $timeBase['unit'];
+            $line['unit_rate'] = round((float) $timeBase['rate'], 4);
+        }
+
+        return $line;
+    }
+
     private function componentBreakdownLine(array $line): array
     {
         return [
@@ -818,7 +1033,12 @@ class PayrollRun extends BaseModel
             'is_notional' => (bool) ($line['is_notional'] ?? false),
             'compulsory' => (bool) ($line['compulsory_deduction'] ?? false),
             'requested_amount' => round((float) ($line['requested_amount'] ?? $line['amount']), 2),
-        ];
+        ] + (isset($line['quantity']) ? [
+            // Hourly and daily components: shown as "12 hours x K50.00".
+            'quantity' => round((float) $line['quantity'], 2),
+            'unit' => $line['unit'],
+            'unit_rate' => round((float) $line['unit_rate'], 4),
+        ] : []);
     }
 
     private function applyComponentDeductionLimits(array $lines, float $availableCash): array

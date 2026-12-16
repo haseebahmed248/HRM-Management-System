@@ -245,6 +245,7 @@ class EmployeeSalaryController extends Controller
             'employee_id'  => 'required|exists:users,id',
             'basic_salary' => 'required|numeric|min:0',
             'rate_type'    => 'nullable|in:monthly,hourly,daily,weekly,fortnightly',
+            'expected_units' => 'nullable|numeric|min:0|max:744',
             'components'   => 'nullable|array',
             'notes'        => 'nullable|string',
         ]);
@@ -270,6 +271,7 @@ class EmployeeSalaryController extends Controller
             'employee_id'    => $request->employee_id,
             'basic_salary'   => $request->basic_salary,
             'rate_type'      => $request->input('rate_type', 'monthly'),
+            'expected_units' => $this->expectedUnitsFor($request->input('rate_type', 'monthly'), $request->input('expected_units')),
             'effective_from' => now()->toDateString(),
             'components'     => $components,
             'notes'          => $request->notes,
@@ -302,6 +304,7 @@ class EmployeeSalaryController extends Controller
                     'employee_id'  => 'required|exists:users,id',
                     'basic_salary' => 'required|numeric|min:0',
                     'rate_type'    => 'nullable|in:monthly,hourly,daily,weekly,fortnightly',
+                    'expected_units' => 'nullable|numeric|min:0|max:744',
                     'components'   => 'nullable|array',
                     'is_active'    => 'boolean',
                     'notes'        => 'nullable|string',
@@ -314,6 +317,7 @@ class EmployeeSalaryController extends Controller
                 $validated['components'] = $components;
 
                 $newRateType = $request->input('rate_type', $employeeSalary->rate_type ?? 'monthly');
+                $expectedUnits = $this->expectedUnitsFor($newRateType, $request->input('expected_units'));
 
                 // Item 7c: keep payroll history when the RATE or RATE TYPE changes.
                 // Instead of overwriting, we retire the current record (is_active =
@@ -326,7 +330,7 @@ class EmployeeSalaryController extends Controller
                     // Retire every active row for the employee, not just this
                     // one, so an employee is always left with exactly one
                     // active salary (this also clears older duplicates).
-                    $employeeSalary = DB::transaction(function () use ($employeeSalary, $validated, $newRateType, $components) {
+                    $employeeSalary = DB::transaction(function () use ($employeeSalary, $validated, $newRateType, $expectedUnits, $components) {
                         EmployeeSalary::where('employee_id', $employeeSalary->employee_id)
                             ->where('is_active', true)
                             ->update(['is_active' => false]);
@@ -335,6 +339,7 @@ class EmployeeSalaryController extends Controller
                             'employee_id'    => $employeeSalary->employee_id,
                             'basic_salary'   => $validated['basic_salary'],
                             'rate_type'      => $newRateType,
+                            'expected_units' => $expectedUnits,
                             'effective_from' => now()->toDateString(),
                             'components'     => $components,
                             'notes'          => $validated['notes'] ?? null,
@@ -344,6 +349,7 @@ class EmployeeSalaryController extends Controller
                     });
                 } else {
                     $validated['rate_type'] = $newRateType;
+                    $validated['expected_units'] = $expectedUnits;
                     $employeeSalary->update($validated);
                 }
 
@@ -361,6 +367,19 @@ class EmployeeSalaryController extends Controller
         } else {
             return redirect()->back()->with('error', __('Employee salary Not Found.'));
         }
+    }
+
+    /**
+     * Expected hours (hourly) or days (daily) per month. Blank means the
+     * company's working days and hours. Other rate types keep none.
+     */
+    private function expectedUnitsFor(?string $rateType, $value): ?float
+    {
+        if (! in_array($rateType, ['hourly', 'daily'], true) || $value === null || $value === '') {
+            return null;
+        }
+
+        return round((float) $value, 2);
     }
 
     /**

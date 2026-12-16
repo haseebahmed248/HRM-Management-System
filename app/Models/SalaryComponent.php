@@ -62,10 +62,12 @@ class SalaryComponent extends BaseModel
     /**
      * Calculate component amount based on basic salary.
      */
-    public function calculateAmount($basicSalary = 0, ?float $hourlyRate = null, ?float $dailyRate = null)
+    public function calculateAmount($basicSalary = 0, ?float $hourlyRate = null, ?float $dailyRate = null, ?float $quantity = null)
     {
         $percentage = (float) ($this->percentage_of_basic ?? 0);
-        $quantity   = (float) ($this->default_amount ?? 0);
+        // Hourly and daily components: the hours or days entered on the payroll
+        // run's hours sheet, else the quantity stored on the component.
+        $quantity   = $quantity ?? (float) ($this->default_amount ?? 0);
 
         switch ($this->calculation_type) {
             case 'percentage':

@@ -48,6 +48,7 @@ beforeEach(function () {
         $t->unsignedBigInteger('employee_id');
         $t->decimal('basic_salary', 15, 2);
         $t->string('rate_type')->default('monthly');
+        $t->decimal('expected_units', 8, 2)->nullable();
         $t->date('effective_from')->nullable();
         $t->text('components')->nullable();
         $t->boolean('is_active')->default(true);
@@ -144,4 +145,41 @@ test('a past salary can be switched back on when the employee has no current sal
     (new EmployeeSalaryController())->toggleStatus($history);
 
     expect(activeRows())->toBe([$history]);
+});
+
+test('a new rate keeps the expected hours of an hourly salary', function () {
+    $current = salaryRow(['basic_salary' => 50, 'rate_type' => 'hourly', 'expected_units' => 160, 'is_active' => true]);
+
+    $request = Request::create('/', 'PUT', [
+        'employee_id' => 2,
+        'basic_salary' => 55,
+        'rate_type' => 'hourly',
+        'expected_units' => 150,
+        'components' => [],
+    ]);
+    app()->instance('request', $request);
+    (new EmployeeSalaryController())->update($request, $current);
+
+    $active = DB::table('employee_salaries')->where('employee_id', 2)->where('is_active', true)->get();
+    expect($active)->toHaveCount(1)
+        ->and((float) $active->first()->basic_salary)->toBe(55.0)
+        ->and((float) $active->first()->expected_units)->toBe(150.0);
+});
+
+test('expected hours are dropped when the salary is not hourly or daily', function () {
+    $current = salaryRow(['basic_salary' => 50, 'rate_type' => 'hourly', 'expected_units' => 160, 'is_active' => true]);
+
+    $request = Request::create('/', 'PUT', [
+        'employee_id' => 2,
+        'basic_salary' => 9000,
+        'rate_type' => 'monthly',
+        'expected_units' => 160,
+        'components' => [],
+    ]);
+    app()->instance('request', $request);
+    (new EmployeeSalaryController())->update($request, $current);
+
+    $active = DB::table('employee_salaries')->where('employee_id', 2)->where('is_active', true)->first();
+    expect($active->rate_type)->toBe('monthly')
+        ->and($active->expected_units)->toBeNull();
 });

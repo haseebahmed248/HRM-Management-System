@@ -2,6 +2,7 @@ import { CrudDeleteModal } from '@/components/CrudDeleteModal';
 import { CrudTable } from '@/components/CrudTable';
 import { toast } from '@/components/custom-toast';
 import { PageTemplate } from '@/components/page-template';
+import { TimeSheetCard, type TimeSheetRow } from '@/components/payroll/time-sheet-card';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { router, usePage } from '@inertiajs/react';
 import { ArrowLeft, DollarSign, Download, Users } from 'lucide-react';
@@ -10,7 +11,9 @@ import { useTranslation } from 'react-i18next';
 
 export default function PayrollRunShow() {
     const { t } = useTranslation();
-    const { payrollRun, auth, countryCode = 'ZM' } = usePage().props as any;
+    const { payrollRun, auth, countryCode = 'ZM', timeSheet } = usePage().props as any;
+    const timeSheetRows: TimeSheetRow[] = timeSheet?.rows ?? [];
+    const timeSheetEditable: boolean = Boolean(timeSheet?.editable);
     const isTanzania = countryCode === 'TZ';
     const permissions = auth?.permissions || [];
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -251,6 +254,16 @@ export default function PayrollRunShow() {
                 </CardContent>
             </Card>
 
+            {/* Hours and days worked (hourly and daily employees) */}
+            {(timeSheetRows.length > 0 || timeSheetEditable) && (
+                <TimeSheetCard
+                    key={timeSheetRows.map((r) => `${r.employee_id}|${r.line_key}|${r.units}|${r.saved}`).join(',')}
+                    payrollRunId={payrollRun.id}
+                    rows={timeSheetRows}
+                    editable={timeSheetEditable}
+                />
+            )}
+
             {/* Employee Payroll Entries */}
             <Card>
                 <CardHeader>
@@ -298,9 +311,15 @@ export default function PayrollRunShow() {
                                 {
                                     key: 'basic_salary',
                                     label: t('Basic Salary'),
-                                    render: (v: number) => (
+                                    render: (v: number, row: any) => (
                                         <span className="font-mono text-gray-900">
                                             {window.appSettings?.formatCurrency(v)}
+                                            {row.paid_unit && row.paid_units !== null && (
+                                                <span className="block text-xs text-gray-500">
+                                                    {Number(row.paid_units)} {row.paid_unit === 'hours' ? t('hours') : t('days')} x{' '}
+                                                    {window.appSettings?.formatCurrency(Number(row.unit_rate))}
+                                                </span>
+                                            )}
                                         </span>
                                     ),
                                 },

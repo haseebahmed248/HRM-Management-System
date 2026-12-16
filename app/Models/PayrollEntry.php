@@ -31,6 +31,9 @@ class PayrollEntry extends BaseModel
         'overtime_amount',
         'per_day_salary',
         'unpaid_leave_deduction',
+        'paid_units',
+        'paid_unit',
+        'unit_rate',
         'earnings_breakdown',
         'deductions_breakdown',
         'notes',
@@ -50,6 +53,8 @@ class PayrollEntry extends BaseModel
         'overtime_amount' => 'decimal:2',
         'per_day_salary' => 'decimal:2',
         'unpaid_leave_deduction' => 'decimal:2',
+        'paid_units' => 'decimal:2',
+        'unit_rate' => 'decimal:4',
         'earnings_breakdown' => 'array',
         'deductions_breakdown' => 'array',
     ];

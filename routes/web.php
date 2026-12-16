@@ -1176,6 +1176,7 @@ Route::middleware(['auth', 'verified', 'setting'])->group(function () {
             Route::put('hr/payroll-runs/{payrollRun}', [PayrollRunController::class, 'update'])->middleware('permission:edit-payroll-runs')->name('hr.payroll-runs.update');
             Route::delete('hr/payroll-runs/{payrollRun}', [PayrollRunController::class, 'destroy'])->middleware('permission:delete-payroll-runs')->name('hr.payroll-runs.destroy');
             Route::put('hr/payroll-runs/{payrollRun}/process', [PayrollRunController::class, 'process'])->middleware('permission:process-payroll-runs')->name('hr.payroll-runs.process');
+            Route::put('hr/payroll-runs/{payrollRun}/time-sheet', [PayrollRunController::class, 'saveTimeSheet'])->middleware('permission:process-payroll-runs')->name('hr.payroll-runs.time-sheet');
             Route::delete('hr/payroll-entries/{payrollEntry}', [PayrollRunController::class, 'destroyEntry'])->name('hr.payroll-entries.destroy');
             
 

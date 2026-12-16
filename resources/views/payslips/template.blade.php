@@ -32,8 +32,13 @@
             if (\App\Support\ComponentType::isEmployerContributionLine($value)) {
                 continue;
             }
+            // Hourly and daily pay: "Basic Salary (160 hours x K50.00)".
+            $unitDetail = isset($value['quantity'], $value['unit'], $value['unit_rate'])
+                ? ' (' . rtrim(rtrim(number_format((float) $value['quantity'], 2, '.', ','), '0'), '.') . ' ' . $value['unit']
+                    . ' x ' . formatCurrency($value['unit_rate']) . ')'
+                : '';
             $earningsList[] = [
-                'name' => $value['name'] . (($value['is_notional'] ?? false) ? ' (Notional)' : ''),
+                'name' => $value['name'] . $unitDetail . (($value['is_notional'] ?? false) ? ' (Notional)' : ''),
                 'amount' => $value['amount'],
             ];
         } else {
