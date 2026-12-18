@@ -800,6 +800,14 @@ export default function EmployeeShow() {
                                                         <dt className="text-sm text-gray-500 dark:text-gray-400">{t('Rate Type')}</dt>
                                                         <dd className="text-sm font-semibold capitalize text-gray-900 dark:text-gray-100">{rateDetails.rate_type}</dd>
                                                     </div>
+                                                    {(rateDetails.rate_type === 'hourly' || rateDetails.rate_type === 'daily') && rateDetails.expected_units != null && (
+                                                        <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2">
+                                                            <dt className="text-sm text-gray-500 dark:text-gray-400">
+                                                                {rateDetails.rate_type === 'hourly' ? t('Expected hours per month') : t('Expected days per month')}
+                                                            </dt>
+                                                            <dd className="text-sm font-semibold text-gray-900 dark:text-gray-100">{Number(rateDetails.expected_units)}</dd>
+                                                        </div>
+                                                    )}
                                                     <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2">
                                                         <dt className="text-sm text-gray-500 dark:text-gray-400">{t('Notional Pay (Monthly)')}</dt>
                                                         <dd className="text-sm font-semibold text-gray-900 dark:text-gray-100">ZMW {Number(rateDetails.notional_pay).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</dd>

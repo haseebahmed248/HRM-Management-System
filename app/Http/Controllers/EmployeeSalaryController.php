@@ -201,6 +201,8 @@ class EmployeeSalaryController extends Controller
                 'employeeSalaries' => $employeeSalaries,
                 'employees' => $this->getFilteredEmployees(),
                 'salaryComponents' => $salaryComponents,
+                // Default expected hours or days for hourly and daily salaries.
+                'workSchedule' => \App\Models\PayrollRun::resolveWorkSchedule(settings()),
                 'filters' => array_merge(
                     $request->all(['search', 'employee_id', 'is_active', 'sort_field', 'sort_direction', 'per_page']),
                     ['is_active' => $status]
@@ -245,7 +247,7 @@ class EmployeeSalaryController extends Controller
             'employee_id'  => 'required|exists:users,id',
             'basic_salary' => 'required|numeric|min:0',
             'rate_type'    => 'nullable|in:monthly,hourly,daily,weekly,fortnightly',
-            'expected_units' => 'nullable|numeric|min:0|max:744',
+            'expected_units' => 'nullable|numeric|gt:0|max:744',
             'components'   => 'nullable|array',
             'notes'        => 'nullable|string',
         ]);
@@ -304,7 +306,7 @@ class EmployeeSalaryController extends Controller
                     'employee_id'  => 'required|exists:users,id',
                     'basic_salary' => 'required|numeric|min:0',
                     'rate_type'    => 'nullable|in:monthly,hourly,daily,weekly,fortnightly',
-                    'expected_units' => 'nullable|numeric|min:0|max:744',
+                    'expected_units' => 'nullable|numeric|gt:0|max:744',
                     'components'   => 'nullable|array',
                     'is_active'    => 'boolean',
                     'notes'        => 'nullable|string',
@@ -323,8 +325,11 @@ class EmployeeSalaryController extends Controller
                 // Instead of overwriting, we retire the current record (is_active =
                 // false, keeping it as history) and create a new active one with an
                 // effective_from date. Component/notes-only edits update in place.
+                // For hourly and daily pay the expected hours or days set the
+                // rate too (basic salary / expected units), so they count as well.
                 $rateChanged = (float) $employeeSalary->basic_salary !== (float) $validated['basic_salary']
-                    || ($employeeSalary->rate_type ?? 'monthly') !== $newRateType;
+                    || ($employeeSalary->rate_type ?? 'monthly') !== $newRateType
+                    || ($employeeSalary->expected_units === null ? null : round((float) $employeeSalary->expected_units, 2)) !== $expectedUnits;
 
                 if ($rateChanged) {
                     // Retire every active row for the employee, not just this
@@ -370,8 +375,9 @@ class EmployeeSalaryController extends Controller
     }
 
     /**
-     * Expected hours (hourly) or days (daily) per month. Blank means the
-     * company's working days and hours. Other rate types keep none.
+     * Expected hours (hourly) or days (daily) per month: the hourly or daily
+     * rate is the basic salary divided by them. Blank means the company's
+     * working days and hours. Other rate types keep none.
      */
     private function expectedUnitsFor(?string $rateType, $value): ?float
     {

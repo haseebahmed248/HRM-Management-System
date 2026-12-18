@@ -16,6 +16,8 @@ export interface TimeSheetRow {
     expected_units: number;
     units: number;
     saved: boolean;
+    /** Base pay lines: the monthly basic salary the units are a share of. */
+    basic?: number | null;
 }
 
 interface Props {
@@ -28,10 +30,17 @@ const rowKey = (row: TimeSheetRow) => `${row.employee_id}|${row.line_key}`;
 
 const money = (value: number) => window.appSettings?.formatCurrency(value) ?? value.toFixed(2);
 
+// Same sum as payroll (ActualTimePay::amount), so the preview matches the payslip.
+const lineAmount = (row: TimeSheetRow, units: number) =>
+    row.basic != null && row.expected_units > 0
+        ? Math.round(((row.basic * units) / row.expected_units) * 100) / 100
+        : Math.round(units * row.rate * 100) / 100;
+
 /**
  * Hours and days actually worked by hourly and daily employees in one payroll
- * run. Pay for each line is units x rate. Lines start with the expected units;
- * saving them makes them the paid units for this run.
+ * run. Base pay is basic salary x units / expected units, so the expected units
+ * pay the full basic salary; component lines are units x rate. Lines start with
+ * the expected units; saving them makes them the paid units for this run.
  */
 export function TimeSheetCard({ payrollRunId, rows, editable }: Props) {
     const { t } = useTranslation();
@@ -98,7 +107,7 @@ export function TimeSheetCard({ payrollRunId, rows, editable }: Props) {
                         </CardTitle>
                         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
                             {editable
-                                ? t('Enter what each hourly or daily employee actually worked in this pay period, then save and press Process. Pay is units times rate. Lines not yet saved show the expected units.')
+                                ? t('Enter what each hourly or daily employee actually worked in this pay period, then save and press Process. Basic pay is the basic salary shared over the expected units, so working the expected units pays the full basic salary. Lines not yet saved show the expected units.')
                                 : t('Units used for hourly and daily pay in this run. To change them, unlock the run first.')}
                         </p>
                     </div>
@@ -171,7 +180,7 @@ export function TimeSheetCard({ payrollRunId, rows, editable }: Props) {
                                                 )}
                                             </td>
                                             <td className="px-4 py-2 text-right font-mono text-gray-900 dark:text-gray-100">
-                                                {money(Math.round(units * row.rate * 100) / 100)}
+                                                {money(lineAmount(row, units))}
                                             </td>
                                         </tr>
                                     );

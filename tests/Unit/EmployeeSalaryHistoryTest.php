@@ -183,3 +183,44 @@ test('expected hours are dropped when the salary is not hourly or daily', functi
     expect($active->rate_type)->toBe('monthly')
         ->and($active->expected_units)->toBeNull();
 });
+
+test('changing only the expected hours keeps the old salary as history', function () {
+    // The hourly rate is basic salary / expected hours, so new hours mean a new rate.
+    $current = salaryRow(['basic_salary' => 8000, 'rate_type' => 'hourly', 'expected_units' => 160, 'is_active' => true]);
+
+    $request = Request::create('/', 'PUT', [
+        'employee_id' => 2,
+        'basic_salary' => 8000,
+        'rate_type' => 'hourly',
+        'expected_units' => 176,
+        'components' => [],
+    ]);
+    app()->instance('request', $request);
+    (new EmployeeSalaryController())->update($request, $current);
+
+    $rows = DB::table('employee_salaries')->where('employee_id', 2)->orderBy('id')->get();
+    expect($rows)->toHaveCount(2)
+        ->and((bool) $rows[0]->is_active)->toBeFalse()
+        ->and((float) $rows[0]->expected_units)->toBe(160.0)
+        ->and((bool) $rows[1]->is_active)->toBeTrue()
+        ->and((float) $rows[1]->expected_units)->toBe(176.0);
+});
+
+test('saving an hourly salary with the same expected hours edits it in place', function () {
+    $current = salaryRow(['basic_salary' => 8000, 'rate_type' => 'hourly', 'expected_units' => 160, 'is_active' => true]);
+
+    $request = Request::create('/', 'PUT', [
+        'employee_id' => 2,
+        'basic_salary' => 8000,
+        'rate_type' => 'hourly',
+        'expected_units' => '160',
+        'components' => [],
+        'notes' => 'same rate',
+    ]);
+    app()->instance('request', $request);
+    (new EmployeeSalaryController())->update($request, $current);
+
+    $rows = DB::table('employee_salaries')->where('employee_id', 2)->get();
+    expect($rows)->toHaveCount(1)
+        ->and($rows->first()->notes)->toBe('same rate');
+});

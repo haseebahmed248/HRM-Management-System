@@ -32,11 +32,17 @@
             if (\App\Support\ComponentType::isEmployerContributionLine($value)) {
                 continue;
             }
-            // Hourly and daily pay: "Basic Salary (160 hours x K50.00)".
-            $unitDetail = isset($value['quantity'], $value['unit'], $value['unit_rate'])
-                ? ' (' . rtrim(rtrim(number_format((float) $value['quantity'], 2, '.', ','), '0'), '.') . ' ' . $value['unit']
-                    . ' x ' . formatCurrency($value['unit_rate']) . ')'
-                : '';
+            // Hourly and daily base pay: "Basic Salary (170 of 176 hours)", a
+            // share of the basic salary. Hourly and daily components:
+            // "Overtime (12 hours x K50.00)".
+            $units = fn ($v) => rtrim(rtrim(number_format((float) $v, 2, '.', ','), '0'), '.');
+            $unitDetail = '';
+            if (isset($value['quantity'], $value['unit'], $value['expected_units'])) {
+                $unitDetail = ' (' . $units($value['quantity']) . ' of ' . $units($value['expected_units']) . ' ' . $value['unit'] . ')';
+            } elseif (isset($value['quantity'], $value['unit'], $value['unit_rate'])) {
+                $unitDetail = ' (' . $units($value['quantity']) . ' ' . $value['unit']
+                    . ' x ' . formatCurrency($value['unit_rate']) . ')';
+            }
             $earningsList[] = [
                 'name' => $value['name'] . $unitDetail . (($value['is_notional'] ?? false) ? ' (Notional)' : ''),
                 'amount' => $value['amount'],

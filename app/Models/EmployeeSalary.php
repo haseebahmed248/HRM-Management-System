@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ActualTimePay;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -45,21 +46,40 @@ class EmployeeSalary extends BaseModel
         $perMonth   = max(1, $daysPerMonth);
 
         // Convert the stored rate to a monthly-equivalent (notional) figure first.
+        // Hourly and daily salaries store the basic salary for a month, so it
+        // is already monthly (see ActualTimePay).
         $monthly = match ($type) {
-            'hourly'      => $rate * $hoursPerDay * $perMonth,
-            'daily'       => $rate * $perMonth,
             'weekly'      => $rate * ($perMonth / $perWeek),
             'fortnightly' => $rate * ($perMonth / $perWeek / 2),
-            default       => $rate, // monthly
+            default       => $rate, // monthly, hourly, daily
         };
 
         $daily  = $monthly / $perMonth;
         $hourly = $hoursPerDay > 0 ? $daily / $hoursPerDay : 0;
+
+        // Hourly and daily: the rate is the basic salary over the expected
+        // hours or days, the same rate payroll pays the hours sheet at.
+        $expected = ActualTimePay::expectedUnits($type, $this->expected_units, $perMonth, $hoursPerDay);
+        if ($type === 'hourly' && $expected > 0) {
+            $hourly = $monthly / $expected;
+            $daily  = $hourly * $hoursPerDay;
+        } elseif ($type === 'daily' && $expected > 0) {
+            $daily  = $monthly / $expected;
+            $hourly = $hoursPerDay > 0 ? $daily / $hoursPerDay : 0;
+        }
+
         $weekly = $daily * $perWeek;
+
+        $configured = match ($type) {
+            'hourly' => $hourly,
+            'daily'  => $daily,
+            default  => $rate,
+        };
 
         return [
             'rate_type'        => $type,
-            'configured_rate'  => round($rate, 4),
+            'configured_rate'  => round($configured, 4),
+            'expected_units'   => $expected !== null ? round($expected, 2) : null,
             'hourly_rate'      => round($hourly, 4),
             'daily_rate'       => round($daily, 4),
             'weekly_rate'      => round($weekly, 4),
@@ -71,8 +91,9 @@ class EmployeeSalary extends BaseModel
 
     /**
      * Item 7 - convert the stored rate into the base pay for a given pay period.
-     * 'monthly' returns basic_salary unchanged (existing behaviour). Other rate
-     * types multiply the rate by the units worked in the period.
+     * 'monthly', 'hourly' and 'daily' return basic_salary unchanged (for hourly
+     * and daily the hours sheet decides the pay, see ActualTimePay). Weekly and
+     * fortnightly multiply the rate by the weeks in the period.
      *
      * @param  int    $workingDays        scheduled working days in the period
      * @param  int    $workingDaysPerWeek working days in a normal week (e.g. 5)
@@ -85,8 +106,8 @@ class EmployeeSalary extends BaseModel
         $perWeek = $workingDaysPerWeek > 0 ? $workingDaysPerWeek : 5;
 
         return match ($type) {
-            'hourly'      => round($rate * $workingDays * $hoursPerDay, 2),
-            'daily'       => round($rate * $workingDays, 2),
+            // Hourly and daily hold the basic salary for a month; what is
+            // actually paid comes from the hours sheet (ActualTimePay).
             'weekly'      => round($rate * ($workingDays / $perWeek), 2),
             'fortnightly' => round($rate * ($workingDays / $perWeek / 2), 2),
             default       => round($rate, 2), // monthly - unchanged

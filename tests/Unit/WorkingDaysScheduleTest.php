@@ -29,16 +29,19 @@ test('monthly salary remains unchanged for either normal schedule', function () 
 });
 
 test('daily and hourly rates use configured days and hours', function () {
+    // Hourly and daily salaries hold the basic salary for a month. Without
+    // their own expected units the rate comes from the company schedule.
     $dailySalary = new EmployeeSalary([
-        'basic_salary' => 500,
+        'basic_salary' => 13000,
         'rate_type' => 'daily',
     ]);
     $hourlySalary = new EmployeeSalary([
-        'basic_salary' => 25,
+        'basic_salary' => 4125,
         'rate_type' => 'hourly',
     ]);
 
-    expect($dailySalary->basePayForPeriod(26, 6, 8))->toBe(13000.0)
-        ->and($hourlySalary->basePayForPeriod(22, 5, 7.5))->toBe(4125.0)
+    expect($dailySalary->rateBreakdown(8, 6, 26)['daily_rate'])->toBe(500.0)
+        ->and($dailySalary->basePayForPeriod(26, 6, 8))->toBe(13000.0)
+        ->and($hourlySalary->rateBreakdown(7.5, 5, 22)['hourly_rate'])->toBe(25.0)
         ->and($hourlySalary->rateBreakdown(7.5, 5, 22)['monthly_rate'])->toBe(4125.0);
 });

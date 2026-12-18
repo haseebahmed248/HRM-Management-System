@@ -316,8 +316,17 @@ export default function PayrollRunShow() {
                                             {window.appSettings?.formatCurrency(v)}
                                             {row.paid_unit && row.paid_units !== null && (
                                                 <span className="block text-xs text-gray-500">
-                                                    {Number(row.paid_units)} {row.paid_unit === 'hours' ? t('hours') : t('days')} x{' '}
-                                                    {window.appSettings?.formatCurrency(Number(row.unit_rate))}
+                                                    {row.expected_units !== null && row.expected_units !== undefined ? (
+                                                        <>
+                                                            {Number(row.paid_units)} {t('of')} {Number(row.expected_units)}{' '}
+                                                            {row.paid_unit === 'hours' ? t('hours') : t('days')}
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            {Number(row.paid_units)} {row.paid_unit === 'hours' ? t('hours') : t('days')} x{' '}
+                                                            {window.appSettings?.formatCurrency(Number(row.unit_rate))}
+                                                        </>
+                                                    )}
                                                 </span>
                                             )}
                                         </span>

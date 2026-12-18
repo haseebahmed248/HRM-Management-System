@@ -52,11 +52,28 @@ function componentDefaultLabel(comp: SalaryComponent): string {
   return window.appSettings?.formatCurrency(comp.default_amount ?? 0) ?? String(comp.default_amount ?? 0);
 }
 
+// Hourly and daily salaries: the rate is the basic salary over the expected
+// hours or days in a month (the same sum payroll uses).
+function isTimeRate(rateType: string): boolean {
+  return rateType === 'hourly' || rateType === 'daily';
+}
+
+function scheduleUnits(rateType: string, schedule: any): number {
+  const days = Number(schedule?.days_per_month ?? 22);
+  const hours = Number(schedule?.hours_per_day ?? 8);
+  return rateType === 'hourly' ? Math.round(days * hours * 100) / 100 : days;
+}
+
+function expectedUnitsOf(rateType: string, expected: any, schedule: any): number {
+  const value = parseFloat(String(expected ?? ''));
+  return value > 0 ? value : scheduleUnits(rateType, schedule);
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function EmployeeSalaries() {
   const { t } = useTranslation();
-  const { auth, employeeSalaries, employees, salaryComponents, filters: pageFilters = {} } =
+  const { auth, employeeSalaries, employees, salaryComponents, workSchedule, filters: pageFilters = {} } =
     usePage().props as any;
   const permissions = auth?.permissions || [];
 
@@ -77,8 +94,17 @@ export default function EmployeeSalaries() {
   const [formEmployeeId, setFormEmployeeId] = useState('');
   const [formBasicSalary, setFormBasicSalary] = useState('');
   const [formRateType, setFormRateType] = useState('monthly');
-  // Expected hours (hourly) or days (daily) per month; blank = company schedule.
+  // Expected hours (hourly) or days (daily) per month; the rate is basic / these.
   const [formExpectedUnits, setFormExpectedUnits] = useState('');
+
+  // Switching to hourly or daily fills in the company's month as the expected
+  // units; switching between the two swaps hours and days.
+  const changeRateType = (value: string) => {
+    if (isTimeRate(value) && (!isTimeRate(formRateType) || value !== formRateType || formExpectedUnits === '')) {
+      setFormExpectedUnits(String(scheduleUnits(value, workSchedule)));
+    }
+    setFormRateType(value);
+  };
   const [formIsActive, setFormIsActive] = useState(true);
   const [formNotes, setFormNotes] = useState('');
   const [formComponents, setFormComponents] = useState<ComponentEntry[]>([]);
@@ -152,7 +178,11 @@ export default function EmployeeSalaries() {
       setFormEmployeeId(String(item.employee_id ?? ''));
       setFormBasicSalary(String(item.basic_salary ?? ''));
       setFormRateType(item.rate_type ?? 'monthly');
-      setFormExpectedUnits(item.expected_units !== null && item.expected_units !== undefined ? String(Number(item.expected_units)) : '');
+      setFormExpectedUnits(
+        isTimeRate(item.rate_type ?? 'monthly')
+          ? String(expectedUnitsOf(item.rate_type, item.expected_units, workSchedule))
+          : ''
+      );
       setFormIsActive(item.is_active ?? true);
       setFormNotes(item.notes ?? '');
 
@@ -306,11 +336,27 @@ export default function EmployeeSalaries() {
     {
       key: 'basic_salary',
       label: t('Basic Salary'),
-      render: (v: number) => (
-        <span className="font-mono text-green-600">
-          {window.appSettings?.formatCurrency(v || 0)}
-        </span>
-      ),
+      render: (v: number, row: any) => {
+        const rateType = row.rate_type ?? 'monthly';
+        const expected = isTimeRate(rateType) ? expectedUnitsOf(rateType, row.expected_units, workSchedule) : 0;
+        return (
+          <span className="font-mono text-green-600">
+            {window.appSettings?.formatCurrency(v || 0)}
+            {isTimeRate(rateType) && expected > 0 && (
+              <span className="block font-sans text-xs text-gray-500">
+                {window.appSettings?.formatCurrency(Math.round(((v || 0) / expected) * 100) / 100)}{' '}
+                {rateType === 'hourly' ? t('per hour') : t('per day')} ({expected}{' '}
+                {rateType === 'hourly' ? t('hours') : t('days')})
+              </span>
+            )}
+            {(rateType === 'weekly' || rateType === 'fortnightly') && (
+              <span className="block font-sans text-xs text-gray-500">
+                {rateType === 'weekly' ? t('per week') : t('per fortnight')}
+              </span>
+            )}
+          </span>
+        );
+      },
     },
     {
       key: 'components',
@@ -488,7 +534,7 @@ export default function EmployeeSalaries() {
             {/* Rate Type (item 7) */}
             <div className="space-y-1">
               <Label>{t('Rate Type')} <span className="text-red-500">*</span></Label>
-              <Select value={formRateType} onValueChange={setFormRateType} disabled={formMode === 'view'}>
+              <Select value={formRateType} onValueChange={changeRateType} disabled={formMode === 'view'}>
                 <SelectTrigger>
                   <SelectValue placeholder={t('Select rate type')} />
                 </SelectTrigger>
@@ -503,16 +549,18 @@ export default function EmployeeSalaries() {
               <p className="text-xs text-gray-500">
                 {formRateType === 'monthly'
                   ? t('Paid a fixed amount per month.')
-                  : t('The amount below is the rate; payroll multiplies it by the units worked in the pay period.')}
+                  : formRateType === 'hourly'
+                  ? t('Paid for the hours worked. Enter the agreed monthly basic salary and the expected hours; the hourly rate is worked out from them. Each payroll run you only enter the hours worked.')
+                  : formRateType === 'daily'
+                  ? t('Paid for the days worked. Enter the agreed monthly basic salary and the expected days; the daily rate is worked out from them. Each payroll run you only enter the days worked.')
+                  : t('The amount below is the rate; payroll multiplies it by the weeks in the pay period.')}
               </p>
             </div>
 
             {/* Basic Salary / Rate amount */}
             <div className="space-y-1">
               <Label>
-                {formRateType === 'monthly' ? t('Basic Salary (Monthly)')
-                  : formRateType === 'hourly' ? t('Hourly Rate')
-                  : formRateType === 'daily' ? t('Daily Rate')
+                {formRateType === 'monthly' || isTimeRate(formRateType) ? t('Basic Salary (Monthly)')
                   : formRateType === 'weekly' ? t('Weekly Rate')
                   : t('Fortnightly Rate')} <span className="text-red-500">*</span>
               </Label>
@@ -530,27 +578,33 @@ export default function EmployeeSalaries() {
             {(formRateType === 'hourly' || formRateType === 'daily') && (
               <div className="space-y-1">
                 <Label>
-                  {formRateType === 'hourly' ? t('Expected hours per month') : t('Expected days per month')}
+                  {formRateType === 'hourly' ? t('Expected hours per month') : t('Expected days per month')}{' '}
+                  <span className="text-red-500">*</span>
                 </Label>
                 <Input
-                  type="number" min={0} max={formRateType === 'hourly' ? 744 : 31} step="0.25"
+                  type="number" min={0.25} max={formRateType === 'hourly' ? 744 : 31} step="0.25"
                   value={formExpectedUnits}
                   onChange={e => setFormExpectedUnits(e.target.value)}
-                  placeholder={t('Leave blank to use the company working days and hours')}
+                  placeholder={String(scheduleUnits(formRateType, workSchedule))}
                   disabled={formMode === 'view'}
+                  required
                 />
-                {formExpectedUnits !== '' && formBasicSalary !== '' && (
+                {(parseFloat(formExpectedUnits) || 0) > 0 && formBasicSalary !== '' && (
                   <p className="text-xs text-gray-600">
-                    {t('Expected amount')}:{' '}
-                    <span className="font-mono">
+                    {formRateType === 'hourly' ? t('Hourly rate') : t('Daily rate')}:{' '}
+                    <span className="font-mono font-semibold">
                       {window.appSettings?.formatCurrency(
-                        Math.round((parseFloat(formExpectedUnits) || 0) * (parseFloat(formBasicSalary) || 0) * 100) / 100
+                        Math.round(((parseFloat(formBasicSalary) || 0) / parseFloat(formExpectedUnits)) * 100) / 100
                       )}
-                    </span>
+                    </span>{' '}
+                    ({window.appSettings?.formatCurrency(parseFloat(formBasicSalary) || 0)} / {parseFloat(formExpectedUnits)}{' '}
+                    {formRateType === 'hourly' ? t('hours') : t('days')})
                   </p>
                 )}
                 <p className="text-xs text-gray-500">
-                  {t('Used when no hours or days are entered on the payroll run. The actual units are entered on each payroll run.')}
+                  {formRateType === 'hourly'
+                    ? t('Working these hours pays the full basic salary. If no hours are entered on a payroll run, these hours are paid.')
+                    : t('Working these days pays the full basic salary. If no days are entered on a payroll run, these days are paid.')}
                 </p>
               </div>
             )}

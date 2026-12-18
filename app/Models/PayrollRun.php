@@ -482,6 +482,7 @@ class PayrollRun extends BaseModel
             'unpaid_leave_deduction' => $unpaidLeaveDeduction,
             'paid_units'             => $timeBase['units'] ?? null,
             'paid_unit'              => $timeBase['unit'] ?? null,
+            'expected_units'         => $timeBase['expected_units'] ?? null,
             'unit_rate'              => $timeBase['rate'] ?? null,
             'earnings_breakdown'     => $earningsBreakdown,
             'deductions_breakdown'   => $deductionsBreakdown,
@@ -754,6 +755,7 @@ class PayrollRun extends BaseModel
             'unpaid_leave_deduction' => $unpaidLeaveDeduction,
             'paid_units'             => $timeBase['units'] ?? null,
             'paid_unit'              => $timeBase['unit'] ?? null,
+            'expected_units'         => $timeBase['expected_units'] ?? null,
             'unit_rate'              => $timeBase['rate'] ?? null,
             'earnings_breakdown'     => $earningsBreakdown,
             'deductions_breakdown'   => $deductionsBreakdown,
@@ -921,15 +923,18 @@ class PayrollRun extends BaseModel
             $unit     = ActualTimePay::unitFor($rateType);
 
             if ($unit !== null) {
+                $basic    = (float) $salary->basic_salary;
+                $expected = ActualTimePay::expectedUnits($rateType, $salary->expected_units, $daysPerMonth, $hoursPerDay);
                 $rows[] = $this->timeSheetRow(
                     $userId,
                     $name,
                     ActualTimePay::BASE,
                     'Basic pay',
                     $unit,
-                    (float) $salary->basic_salary,
-                    ActualTimePay::expectedUnits($rateType, $salary->expected_units, $daysPerMonth, $hoursPerDay),
-                    $sheet
+                    ActualTimePay::rate($basic, $expected),
+                    $expected,
+                    $sheet,
+                    $basic
                 );
             }
 
@@ -968,7 +973,8 @@ class PayrollRun extends BaseModel
         string $unit,
         float $rate,
         float $expectedUnits,
-        array $sheet
+        array $sheet,
+        ?float $basic = null
     ): array {
         $saved = array_key_exists($lineKey, $sheet);
         $units = $saved ? (float) $sheet[$lineKey] : $expectedUnits;
@@ -983,6 +989,8 @@ class PayrollRun extends BaseModel
             'expected_units' => round($expectedUnits, 2),
             'units'          => round($units, 2),
             'saved'          => $saved,
+            // Base pay lines: the basic salary the units are a share of.
+            'basic'          => $basic !== null ? round($basic, 2) : null,
         ];
     }
 
@@ -1004,9 +1012,10 @@ class PayrollRun extends BaseModel
     /**
      * Turn the salary's rate into this period's base pay (in memory only).
      *
-     * Monthly: unchanged. Hourly and daily: units x rate, the units coming from
-     * the run's hours sheet, else the salary's expected units, else the
-     * company's working days and hours. Weekly and fortnightly: as before.
+     * Monthly: unchanged. Hourly and daily: basic salary x units worked /
+     * expected units, the units coming from the run's hours sheet, else the
+     * expected units (the salary's own, else the company's working days and
+     * hours). Weekly and fortnightly: as before.
      *
      * Returns the hourly or daily base details (null for other rate types) and
      * the context calculateAllComponents needs: the real hourly and daily
@@ -1048,7 +1057,7 @@ class PayrollRun extends BaseModel
         return [$timeBase, $context];
     }
 
-    /** The Basic Salary earnings line, with "160 hours x K50.00" details for hourly and daily pay. */
+    /** The Basic Salary earnings line, with "170 of 176 hours" details for hourly and daily pay. */
     private function basicSalaryLine(EmployeeSalary $employeeSalary, ?array $timeBase): array
     {
         $line = ['name' => 'Basic Salary', 'amount' => $employeeSalary->basic_salary, 'type' => 'basic_salary', 'print' => true];
@@ -1057,6 +1066,7 @@ class PayrollRun extends BaseModel
             $line['quantity']  = round((float) $timeBase['units'], 2);
             $line['unit']      = $timeBase['unit'];
             $line['unit_rate'] = round((float) $timeBase['rate'], 4);
+            $line['expected_units'] = round((float) $timeBase['expected_units'], 2);
         }
 
         return $line;
